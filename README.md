@@ -1,6 +1,6 @@
-![Customer Churn MLOps Platform: Tracked training, containerised serving and drift-based retraining](docs/assets/banner.svg)
+![Customer Churn MLOps: Tracked training, containerised serving and drift-based retraining](docs/assets/banner.svg)
 
-# Customer Churn MLOps Platform
+# Customer Churn MLOps
 
 **Tracked training, containerised serving and drift-based retraining**
 
