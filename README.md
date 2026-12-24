@@ -1,18 +1,31 @@
-# End-to-End MLOps Churn Prediction Platform
+![Customer Churn MLOps Platform: Tracked training, containerised serving and drift-based retraining](docs/assets/banner.svg)
 
-**Live demo: https://churn-mlops-znk6.onrender.com/** (free hosting: the first load after idle can take up to a minute)
+# Customer Churn MLOps Platform
 
-A production-style ML system that predicts whether a subscription customer will cancel — taken from
-**experimentation → tracked training → validated, containerised serving → monitoring → retraining decision**.
+**Tracked training, containerised serving and drift-based retraining**
 
-**All data is synthetic.** The results show how the system behaves on a simulator, not on real customers.
+![Python](https://img.shields.io/badge/Python-0D1B2E?style=flat-square&logo=python&logoColor=22D3EE) ![scikit-learn](https://img.shields.io/badge/scikit--learn-0D1B2E?style=flat-square&logo=scikitlearn&logoColor=22D3EE) ![XGBoost](https://img.shields.io/badge/XGBoost-0D1B2E?style=flat-square) ![MLflow](https://img.shields.io/badge/MLflow-0D1B2E?style=flat-square&logo=mlflow&logoColor=22D3EE) ![FastAPI](https://img.shields.io/badge/FastAPI-0D1B2E?style=flat-square&logo=fastapi&logoColor=22D3EE) ![Docker](https://img.shields.io/badge/Docker-0D1B2E?style=flat-square&logo=docker&logoColor=22D3EE)
+
+**[Live demo](https://churn-mlops-znk6.onrender.com/)** (free hosting: the first load can take up to a minute) · [Model card](docs/model_card.md) · [Model comparison](docs/model_report.md) · [Dataset](docs/datasets.md) · [Data dictionary and SQL](docs/data_dictionary.md)
+
+> **All data is synthetic.** Results show how the system behaves on a simulator, not on real customers.
+
+| At a glance |  |
+|---|---|
+| **What it is** | Predicts which subscription customers may cancel and monitors when the model should be replaced. |
+| **Why it matters** | A churn model degrades as pricing and behaviour change, often without anyone noticing. |
+| **Skills shown** | Experiment tracking, model serving, testing, CI, drift monitoring and retraining policy. |
+| **What was achieved** | In a 12-week simulation, the policy triggered retraining in week 6; the retrained model held ROC-AUC 0.80–0.83 while the static one fell to 0.69. |
+
+## Project overview
+
+A full path from experimentation to tracked training, validated and containerised serving, monitoring and a retraining decision.
 
 ![Dashboard demo](docs/demo/demo.gif)
 
-[Demo video (42 seconds, WebM)](docs/demo/demo.webm) · [Model card](docs/model_card.md) ·
-[Model comparison](docs/model_report.md) · [Dataset](docs/datasets.md) · [Data dictionary and SQL](docs/data_dictionary.md)
+[Demo video (42 seconds, WebM)](docs/demo/demo.webm)
 
-## The problem and who it is for
+## Business problem
 
 A subscription business loses revenue when customers cancel, and a retention team can only contact some of them.
 A churn score ranks who to look at first. A score also gets worse as pricing and behaviour change, usually without
@@ -26,19 +39,30 @@ anyone noticing, so the second question is **when the model should be replaced**
 
 The model estimates risk only. It does not say why a customer would leave or whether an offer would change that.
 
+## Objectives
+
+- Train and compare models reproducibly, with every run tracked.
+- Serve predictions behind a validated API in a container.
+- Detect drift and performance loss.
+- State when retraining is justified, not just when data changes.
+
+## Solution and methodology
+
+Data is validated, three models are trained with 5-fold cross-validation and tracked in MLflow, and the model and threshold are chosen on a validation set. The test set is used only for reporting.
+
 ## Architecture
 
-```
- synthetic/real data ──► validation ──► training pipeline ──► MLflow (runs, metrics, model registry)
-                                              │
-                                    models/ bundle (pipeline + metadata + reference sample)
-                                              │
-                    ┌─────────────────────────┴───────────────────────┐
-                    ▼                                                 ▼
-          Docker image (FastAPI)                         Monitoring (PSI + Evidently)
-   /predict  /predict/batch  /model  /health      drift + performance ► OK / WARN / RETRAIN
-   /monitoring/drift  ──► logs/predictions.jsonl   simulate_drift.py shows *when* to retrain
-                                   GitHub Actions: lint · tests · train · drift sim · docker build/push
+```mermaid
+flowchart TD
+  D[Synthetic data] --> V[Validation]
+  V --> T[Training pipeline]
+  T --> M[MLflow runs and registry]
+  T --> B[Model bundle]
+  B --> A[FastAPI in Docker]
+  B --> N[Monitoring: PSI and Evidently]
+  A --> L[Prediction log]
+  L --> N
+  N --> P{OK, WARN or RETRAIN}
 ```
 
 | Requirement | Where |
@@ -54,7 +78,92 @@ The model estimates risk only. It does not say why a customer would leave or whe
 | Drift + performance monitoring | `churn/monitoring.py` — PSI per feature, Evidently HTML report, ROC-AUC vs. baseline |
 | **Advanced: simulate drift & retrain trigger** | `churn/simulate_drift.py` → `reports/drift_simulation.{png,md,csv}` |
 
-## Quick start
+## Technology stack
+
+| Layer | Implemented with |
+|---|---|
+| Modelling | scikit-learn, XGBoost |
+| Tracking | MLflow |
+| Serving | FastAPI, Docker, Render blueprint |
+| Monitoring | PSI, Evidently |
+| Quality | pytest, GitHub Actions |
+| Front end | HTML dashboard served by the API, React demo |
+
+## Key findings and results
+
+### Model comparison
+
+| Model (test set) | ROC-AUC | PR-AUC | Churn rate in the top 10% by score |
+|---|---|---|---|
+| No skill (same score for everyone) | 0.500 | 0.167 | 16.2% |
+| One rule: contract type | 0.713 | 0.264 | 27.1% |
+| Logistic regression | 0.825 | 0.485 | 55.4% |
+| Random forest | 0.822 | 0.503 | 58.3% |
+| XGBoost | 0.826 | 0.500 | 58.8% |
+
+- All three trained models clearly beat both baselines.
+- XGBoost's lead over logistic regression is 0.001 (95% CI -0.010 to +0.013): **not a real difference** on this data.
+- Which of the two gets deployed depends on where the model is built, because their validation scores differ by less
+  than 0.001. Windows with Python 3.12 (the table above, the drift reports and the demo video) selects XGBoost. The
+  Linux Docker image, and the live demo when checked on 8 December 2026, selects **logistic regression**.
+- Both miss most churners on fixed-term contracts: logistic regression catches 4% on one-year and none on two-year
+  contracts, XGBoost about 10% on each.
+
+Full report, including 10 repeat seeds and calibration: [docs/model_report.md](docs/model_report.md).
+
+### Drift simulation and retraining policy
+
+The data generator (`churn/data.py`) has a `drift` knob (0→1) that applies **covariate drift** (price rise,
+more month-to-month contracts, fewer logins) *and* **concept drift** (customers become price sensitive;
+logins stop being protective). The simulation replays 12 weekly batches with increasing drift and compares a
+**static** model against a **managed** one that retrains when the policy fires.
+
+| Status | Rule |
+|---|---|
+| `RETRAIN` | ROC-AUC ≥ 0.05 below baseline · or ≥30% features drifted **and** AUC ≥ 0.02 down · or ≥50% features drifted while labels haven't arrived |
+| `WARN` | ≥30% features drifted (PSI ≥ 0.2), or AUC ≥ 0.02 down |
+| `OK` | otherwise |
+
+Key point for reviewers: **drift alone is a warning, not a trigger.** Retraining needs evidence the model
+is actually degrading (or drift so severe that waiting for delayed labels is risky). Thresholds live in
+`churn/config.py`. Results of a run:
+
+### Results from a run (`reports/drift_simulation.md`, seed 42)
+
+| | |
+|---|---|
+| Training baseline (test ROC-AUC) | 0.826 |
+| First drift warning | week 6 (3 of 9 features with PSI ≥ 0.2) |
+| Retrain triggered | week 6: ROC-AUC 0.035 under baseline + 33% of features drifted |
+| Static model by week 12 | ROC-AUC **0.69** (-0.13 vs. baseline) |
+| Managed model (retrained weeks 6 and 8) | ROC-AUC **0.80-0.83** from week 7 to week 12 |
+
+![drift simulation](reports/drift_simulation.png)
+
+The simulation assumes outcomes are known in the same week. Real churn is observed much later, so a real system
+would react more slowly. Running it also writes an Evidently report for the trigger week,
+`reports/evidently_drift_week_6.html` (not committed).
+
+## Business value
+
+**Demonstrated (simulation):** a clear rule separating harmless drift from real degradation.
+
+**Potential application:** a retention team could use risk ranking to decide whom to contact, and a model owner could use the policy to decide when to retrain. No retained revenue has been measured.
+
+## Repository structure
+
+```
+churn/        data, validation, training, evaluation, API, monitoring, drift simulation
+frontend/     React demo
+sql/          model input, quality checks, segment churn
+tests/        pytest suite
+docs/         model card, model report, dataset notes, demo
+reports/      drift simulation outputs
+Dockerfile    multi-stage build
+render.yaml   Render blueprint
+```
+
+## Getting started
 
 ```bash
 pip install -r requirements-ml.txt
@@ -92,63 +201,7 @@ curl -X POST localhost:8000/predict -H 'content-type: application/json' -d '{
 # {"churn_probability":0.92,"churn_prediction":1,"risk_band":"high","model_version":"2026..."}
 ```
 
-## Validation and model comparison
-
-Stratified 60/20/20 split. The model and its threshold are chosen on the validation set; the 2,400-row test set is
-used only for reporting. `churn.train` also runs 5-fold cross-validation on the training split.
-
-| Model (test set) | ROC-AUC | PR-AUC | Churn rate in the top 10% by score |
-|---|---|---|---|
-| No skill (same score for everyone) | 0.500 | 0.167 | 16.2% |
-| One rule: contract type | 0.713 | 0.264 | 27.1% |
-| Logistic regression | 0.825 | 0.485 | 55.4% |
-| Random forest | 0.822 | 0.503 | 58.3% |
-| XGBoost | 0.826 | 0.500 | 58.8% |
-
-- All three trained models clearly beat both baselines.
-- XGBoost's lead over logistic regression is 0.001 (95% CI -0.010 to +0.013): **not a real difference** on this data.
-- Which of the two gets deployed depends on where the model is built, because their validation scores differ by less
-  than 0.001. Windows with Python 3.12 (the table above, the drift reports and the demo video) selects XGBoost. The
-  Linux Docker image, and the live demo when checked on 8 December 2026, selects **logistic regression**.
-- Both miss most churners on fixed-term contracts: logistic regression catches 4% on one-year and none on two-year
-  contracts, XGBoost about 10% on each.
-
-Full report, including 10 repeat seeds and calibration: [docs/model_report.md](docs/model_report.md).
-
-## Drift simulation & retraining policy
-
-The data generator (`churn/data.py`) has a `drift` knob (0→1) that applies **covariate drift** (price rise,
-more month-to-month contracts, fewer logins) *and* **concept drift** (customers become price sensitive;
-logins stop being protective). The simulation replays 12 weekly batches with increasing drift and compares a
-**static** model against a **managed** one that retrains when the policy fires.
-
-| Status | Rule |
-|---|---|
-| `RETRAIN` | ROC-AUC ≥ 0.05 below baseline · or ≥30% features drifted **and** AUC ≥ 0.02 down · or ≥50% features drifted while labels haven't arrived |
-| `WARN` | ≥30% features drifted (PSI ≥ 0.2), or AUC ≥ 0.02 down |
-| `OK` | otherwise |
-
-Key point for reviewers: **drift alone is a warning, not a trigger.** Retraining needs evidence the model
-is actually degrading (or drift so severe that waiting for delayed labels is risky). Thresholds live in
-`churn/config.py`. Results of a run:
-
-### Results from a run (`reports/drift_simulation.md`, seed 42)
-
-| | |
-|---|---|
-| Training baseline (test ROC-AUC) | 0.826 |
-| First drift warning | week 6 (3 of 9 features with PSI ≥ 0.2) |
-| Retrain triggered | week 6: ROC-AUC 0.035 under baseline + 33% of features drifted |
-| Static model by week 12 | ROC-AUC **0.69** (-0.13 vs. baseline) |
-| Managed model (retrained weeks 6 and 8) | ROC-AUC **0.80-0.83** from week 7 to week 12 |
-
-![drift simulation](reports/drift_simulation.png)
-
-The simulation assumes outcomes are known in the same week. Real churn is observed much later, so a real system
-would react more slowly. Running it also writes an Evidently report for the trigger week,
-`reports/evidently_drift_week_6.html` (not committed).
-
-## Deploy (free live link)
+### Deploy (free live link)
 
 `render.yaml` is a Render Blueprint. The Docker build trains the model, so the deployed service always
 ships a model that matches the code.
@@ -159,7 +212,7 @@ ships a model that matches the code.
 
 The free plan sleeps after ~15 minutes idle, so the first request after a pause takes about 30-60 seconds.
 
-## Design notes & trade-offs
+## Design notes and trade-offs
 
 - **Synthetic data** keeps the repo self-contained and lets drift be injected with a known ground truth. Pass
   `--data your.csv` (same columns + `churn`) to train on real data.
@@ -171,3 +224,24 @@ The free plan sleeps after ~15 minutes idle, so the first request after a pause 
   reference. In production this would be a stream/warehouse table.
 - Next steps: scheduled retrain job gated on the policy, MLflow registry stage promotion with a champion/
   challenger comparison, Prometheus metrics, canary deploys.
+
+## Limitations and assumptions
+
+- Synthetic data with relationships chosen by the author; it says nothing about real subscribers.
+- No time axis in the training data and no defined churn horizon.
+- The simulation assumes outcomes are known the same week; real churn is observed later.
+- Designed, straight-line drift. Full list: [docs/datasets.md](docs/datasets.md#limitations).
+
+## Skills demonstrated
+
+- Reproducible training and experiment tracking.
+- API design with input validation, containerisation and CI.
+- Drift and performance monitoring with an explicit decision policy.
+- Reporting when a more complex model is not meaningfully better.
+
+## Author
+
+**Dinesh Navaneethan**<br>
+MSc Artificial Intelligence with Business Strategy — Aston University
+
+[Portfolio](https://dinesh-0707.github.io/portfolio/) · [LinkedIn](https://www.linkedin.com/in/dineshnavaneethan/)
